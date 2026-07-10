@@ -113,9 +113,24 @@ def normalize_answer(ans):
 
 @app.post("/answer-image")
 async def answer_image(request: Request):
-    body = await request.json()
-    img_b64 = body.get("image_base64", "")
-    question = body.get("question", "")
+    # --- Parse body defensively: empty/malformed JSON must not 500 ---
+    try:
+        raw = await request.body()
+        body = json.loads(raw) if raw else {}
+    except Exception as e:
+        print(f"[/answer-image] bad request body: {type(e).__name__}: {e}")
+        return JSONResponse(status_code=400, content={"answer": "", "error": "invalid JSON body"})
+
+    img_b64 = body.get("image_base64", "") or ""
+    question = body.get("question", "") or ""
+
+    # Some clients send the data-URL prefix already included; strip it so we don't double it up.
+    if img_b64.startswith("data:"):
+        img_b64 = img_b64.split(",", 1)[-1]
+
+    if not img_b64 or not question:
+        return {"answer": ""}
+
     messages = [{
         "role": "user",
         "content": [
@@ -144,6 +159,9 @@ async def answer_image(request: Request):
         out = parse_json(await chat(messages, model=config.VISION_MODEL, max_tokens=1200))
         ans = normalize_answer(out.get("answer", ""))
     except Exception as e:
+        # Log the REAL failure so it's visible in Render logs instead of silently
+        # returning an empty answer with no trace of what went wrong.
+        print(f"[/answer-image] chat/parse failed: {type(e).__name__}: {e}")
         ans = ""
     return {"answer": str(ans)}
 # ================= Q3 + Q7: /extract =================
